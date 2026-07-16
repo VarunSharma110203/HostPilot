@@ -9,6 +9,8 @@ export type Category =
   | "Desserts"
   | "Extras";
 
+export type PlanStatus = "draft" | "finalised" | "ordered" | "completed";
+
 export type PartyProfile = {
   guestCount: number;
   cuisine: string;
@@ -22,6 +24,7 @@ export type PartyProfile = {
   glutenFreeGuests: number;
   coHosts: number;
   partyTime: string;
+  partyDate: string;
   weather: "Hot" | "Rainy" | "Pleasant";
 };
 
@@ -60,3 +63,49 @@ export type TimelineTask = {
   detail: string;
   kind: "prep" | "cook" | "order" | "serve";
 };
+
+// ─── Multi-event plan ─────────────────────────────────────────────────────────
+
+export type EventPlan = {
+  id: string;
+  name: string;
+  emoji: string;
+  status: PlanStatus;
+  profile: PartyProfile;
+  menu: MenuPlan;
+  pantry: Record<string, boolean>;
+  createdAt: string;
+  updatedAt: string;
+};
+
+// ─── Swiggy MCP service interfaces ───────────────────────────────────────────
+// These are the contracts that mock implementations satisfy today.
+// When real MCP access arrives, swap the implementation in lib/swiggy-mock.ts
+// with lib/swiggy-mcp.ts — the rest of the app stays untouched.
+
+export type RestaurantOption = {
+  id: string;
+  name: string;
+  rating: string;
+  etaMinutes: number;
+  priceEstimate: number;
+  open: boolean;
+};
+
+export type InstamartProduct = {
+  id: string;
+  name: string;
+  qty: string;
+  available: boolean;
+  substituteFor?: string;
+};
+
+export interface ISwiggyFoodService {
+  searchRestaurants(item: MenuItem, guestCount: number): Promise<RestaurantOption[]>;
+  // Phase 5A: add_food_cart, place_food_order, track_food_order when MCP ready
+}
+
+export interface IInstamartService {
+  searchProducts(ingredients: string[]): Promise<InstamartProduct[]>;
+  // Phase 5B: update_cart, checkout, track_order when MCP ready
+}

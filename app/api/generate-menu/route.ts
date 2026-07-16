@@ -85,7 +85,7 @@ function normalizeMenu(raw: unknown, profile: PartyProfile): MenuPlan {
       orderAvailability: Number(item.orderAvailability ?? 5),
       budgetTier: asOneOf(item.budgetTier, ["budget", "standard", "premium"], "standard"),
       decision: category === "Drinks" || category === "Breads" || index % 2 === 0 ? "cook" : "order",
-      selected: index < (category === "Mains" ? 3 : 2),
+      selected: false,
       swiggyEstimate: Number(item.swiggyEstimate ?? Math.round(profile.guestCount * 60)),
       instamartEstimate: Number(item.instamartEstimate ?? Math.round(profile.guestCount * 35))
     }));

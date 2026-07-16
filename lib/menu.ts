@@ -71,7 +71,7 @@ export function generateMenu(profile: PartyProfile): MenuPlan {
       ...base,
       id: `${category}-${index}-${base.name.toLowerCase().replaceAll(" ", "-")}`,
       category,
-      selected: index < (category === "Mains" ? 3 : 2),
+      selected: false,
       decision: category === "Drinks" || category === "Breads" || index % 2 === 0 ? "cook" : "order",
       swiggyEstimate: Math.round(base.swiggyEstimate * multiplier),
       instamartEstimate: Math.round(base.instamartEstimate * multiplier)
