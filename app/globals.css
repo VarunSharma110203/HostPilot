@@ -1427,3 +1427,57 @@ textarea {
   border-radius: 10px;
   background: var(--soft);
 }
+
+/* Spinner animation for Loader icon */
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+.spin {
+  animation: spin 0.8s linear infinite;
+  display: inline-block;
+}
+
+/* OrderCard — picked state banner */
+.pickedBanner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #e8f7f1;
+  border-radius: 8px;
+  color: var(--ok);
+  font-size: 0.85rem;
+  margin-bottom: 8px;
+}
+.pickedBanner button {
+  margin-left: auto;
+}
+
+/* Checkout — restaurant batches */
+.restaurantBatch {
+  background: var(--surface);
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin-bottom: 14px;
+}
+
+.restaurantBatchHeader {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.restaurantBatchHeader strong {
+  font-size: 1rem;
+}
+
+.batchActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+

@@ -66,6 +66,17 @@ export type TimelineTask = {
 
 // ─── Multi-event plan ─────────────────────────────────────────────────────────
 
+/** A menu item that the user has decided to order, linked to a specific restaurant. */
+export type SelectedFoodItem = {
+  menuItemId: string;        // Corresponds to MenuItem.id in local state
+  menuItemName: string;
+  restaurantId: string;
+  restaurantName: string;
+  swiggyItemId: string;      // The actual item ID returned by search_menu
+  price: number;             // Live price from Swiggy
+  qty: number;
+};
+
 export type EventPlan = {
   id: string;
   name: string;
@@ -74,6 +85,8 @@ export type EventPlan = {
   profile: PartyProfile;
   menu: MenuPlan;
   pantry: Record<string, boolean>;
+  /** Map of MenuItem.id -> chosen restaurant + Swiggy item. Set when user taps "Add" in OrderCard. */
+  foodOrders: Record<string, SelectedFoodItem>;
   createdAt: string;
   updatedAt: string;
 };

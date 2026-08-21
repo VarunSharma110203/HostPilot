@@ -55,6 +55,7 @@ export function duplicatePlan(id: string): EventPlan | undefined {
     id: newId(),
     name: `${original.name} (copy)`,
     status: "draft",
+    foodOrders: {},
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };

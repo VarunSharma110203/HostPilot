@@ -3,7 +3,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft, CalendarClock, ChefHat, CircleAlert,
-  IndianRupee, ShoppingBag, Sparkles
+  IndianRupee, Link2, LogOut, ShoppingBag, Sparkles
 } from "lucide-react";
 import { getRecipe } from "@/lib/recipes";
 import {
@@ -11,7 +11,7 @@ import {
   getValidators, leftoverPrediction, summarizeBudget, weatherNudge
 } from "@/lib/menu";
 import { getPlan, savePlan } from "@/lib/store";
-import { Category, EventPlan, MenuItem, MenuPlan } from "@/lib/types";
+import { Category, EventPlan, MenuItem, MenuPlan, SelectedFoodItem } from "@/lib/types";
 import { categories, categoryEmoji } from "@/lib/constants";
 import { DishCard, AddCustomCard } from "@/app/components/DishCard";
 import { OrderCard } from "@/app/components/OrderCard";
@@ -33,10 +33,24 @@ export default function PlanWorkspace() {
   const [tab, setTab] = useState<Tab>("menu");
   const [activeCategory, setActiveCategory] = useState<Category>("Drinks");
   const [isGenerating, setIsGenerating] = useState(false);
+  const [swiggyAuth, setSwiggyAuth] = useState<{ connected: boolean; address?: { displayText: string } } | null>(null);
+
+  const checkSwiggyStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/auth/swiggy/status");
+      if (res.ok) {
+        const data = await res.json();
+        setSwiggyAuth(data);
+      }
+    } catch {
+      setSwiggyAuth({ connected: false });
+    }
+  }, []);
 
   useEffect(() => {
     const loaded = getPlan(params.id as string);
     if (!loaded) { router.push("/"); return; }
+    if (!loaded.foodOrders) loaded.foodOrders = {};
     setPlan(loaded);
 
     // Read tab parameter from URL search query on mount
@@ -44,7 +58,9 @@ export default function PlanWorkspace() {
     if (tabParam && ["overview", "menu", "groceries", "review"].includes(tabParam)) {
       setTab(tabParam);
     }
-  }, [params.id, router]);
+
+    checkSwiggyStatus();
+  }, [params.id, router, checkSwiggyStatus]);
 
   const save = useCallback((updated: EventPlan) => {
     setPlan(updated);
@@ -70,6 +86,22 @@ export default function PlanWorkspace() {
   function togglePantry(key: string) {
     if (!plan) return;
     save({ ...plan, pantry: { ...plan.pantry, [key]: !plan.pantry[key] } });
+  }
+
+  function pickFoodItem(picked: SelectedFoodItem) {
+    if (!plan) return;
+    if (!picked.swiggyItemId) {
+      const next = { ...plan.foodOrders };
+      delete next[picked.menuItemId];
+      save({ ...plan, foodOrders: next });
+    } else {
+      save({ ...plan, foodOrders: { ...plan.foodOrders, [picked.menuItemId]: picked } });
+    }
+  }
+
+  async function handleDisconnectSwiggy() {
+    await fetch("/api/auth/swiggy/disconnect", { method: "POST" });
+    setSwiggyAuth({ connected: false });
   }
 
   async function regenerate() {
@@ -103,6 +135,8 @@ export default function PlanWorkspace() {
     return <div className="loadingScreen">Loading plan…</div>;
   }
 
+  const connectHref = `/api/auth/swiggy/start?returnTo=/plan/${plan.id}`;
+
   return (
     <>
       {/* Sticky workspace header */}
@@ -120,7 +154,21 @@ export default function PlanWorkspace() {
             </p>
           </div>
         </div>
-        <div className="workspaceHeaderRight">
+        <div className="workspaceHeaderRight" style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          {swiggyAuth?.connected ? (
+            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+              <span className="cartTag green" title={`Delivery address: ${swiggyAuth.address?.displayText || "Saved location"}`}>
+                🟢 Swiggy Connected
+              </span>
+              <button className="smallButton" onClick={handleDisconnectSwiggy} title="Disconnect session" style={{ padding: "4px 8px" }}>
+                <LogOut size={12} />
+              </button>
+            </div>
+          ) : (
+            <a className="smallButton" href={connectHref} style={{ background: "var(--swiggy)", color: "#fff", borderColor: "var(--swiggy)" }}>
+              <Link2 size={14} /> Connect Swiggy
+            </a>
+          )}
           <StatusPill status={plan.status} />
         </div>
       </header>
@@ -139,6 +187,24 @@ export default function PlanWorkspace() {
       </nav>
 
       <main className="workspaceMain">
+        {/* Swiggy connection nudge when user is on groceries or review tabs and disconnected */}
+        {!swiggyAuth?.connected && (tab === "groceries" || tab === "review") && (
+          <div className="voiceIntakeCard" style={{ marginBottom: 16, borderColor: "var(--swiggy)" }}>
+            <div className="voiceIntakeHeader">
+              <div>
+                <span className="voiceIntakeKicker">Swiggy Access Live</span>
+                <h3>Connect Swiggy to view live restaurants & groceries</h3>
+              </div>
+              <a className="primaryAction" href={connectHref} style={{ textDecoration: "none", fontSize: "0.85rem", padding: "8px 16px" }}>
+                <Link2 size={14} /> Connect Swiggy Account
+              </a>
+            </div>
+            <p className="voiceIntakeCopy" style={{ marginTop: 6 }}>
+              Your redirect URI is whitelisted. Connecting logs in via Swiggy OAuth to load real restaurants in your area, real item pricing, and live Instamart inventory.
+            </p>
+          </div>
+        )}
+
         {/* ── Overview ──────────────────────────────────────────── */}
         {tab === "overview" && (
           <div className="tabContent overviewTab">
@@ -293,7 +359,25 @@ export default function PlanWorkspace() {
             ) : (
               <div className="laneStack">
                 {orderItems.map((item) => (
-                  <OrderCard key={item.id} item={item} guestCount={plan.profile.guestCount} />
+                  <OrderCard
+                    key={item.id}
+                    item={item}
+                    guestCount={plan.profile.guestCount}
+                    vegOnly={plan.profile.dietMode === "Veg"}
+                    picked={plan.foodOrders?.[item.id]}
+                    onPick={pickFoodItem}
+                  />
+                ))}
+              </div>
+            )}
+            {Object.keys(plan.foodOrders ?? {}).length > 0 && (
+              <div className="instamartBox" style={{ marginTop: 16 }}>
+                <h3>🛒 Swiggy Food — order summary</h3>
+                {Object.values(plan.foodOrders).map((fo) => (
+                  <div className="cartLine" key={fo.menuItemId}>
+                    <span>{fo.menuItemName} × {fo.qty} — {fo.restaurantName}</span>
+                    <strong>₹{fo.price * fo.qty}</strong>
+                  </div>
                 ))}
               </div>
             )}

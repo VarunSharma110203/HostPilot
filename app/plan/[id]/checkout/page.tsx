@@ -1,9 +1,9 @@
 "use client";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, CheckCircle, Link2 } from "lucide-react";
+import { ArrowLeft, CheckCircle, Link2, Loader } from "lucide-react";
 import { getPlan, savePlan } from "@/lib/store";
-import { EventPlan } from "@/lib/types";
+import { EventPlan, SelectedFoodItem } from "@/lib/types";
 import { getSelectedItems, summarizeBudget } from "@/lib/menu";
 import { getRecipe } from "@/lib/recipes";
 import { BudgetBar } from "@/app/components/ui";
@@ -12,6 +12,16 @@ type TrackerStep = { label: string; done: boolean; active: boolean };
 
 const FOOD_STEPS = ["Order placed", "Preparing", "Out for delivery", "Delivered"];
 const IM_STEPS = ["Slot confirmed", "Being packed", "Out for delivery", "Delivered"];
+
+/** Group food orders by restaurantId for multi-restaurant batching */
+function groupByRestaurant(foodOrders: Record<string, SelectedFoodItem>) {
+  const groups: Record<string, SelectedFoodItem[]> = {};
+  for (const fo of Object.values(foodOrders)) {
+    if (!groups[fo.restaurantId]) groups[fo.restaurantId] = [];
+    groups[fo.restaurantId].push(fo);
+  }
+  return groups;
+}
 
 export default function CheckoutPage() {
   const params = useParams();
@@ -22,16 +32,21 @@ export default function CheckoutPage() {
   const [imStep, setImStep] = useState(0);
   const [confetti, setConfetti] = useState(false);
   const [authStatus, setAuthStatus] = useState<string | null>(null);
-  const [cartStatus, setCartStatus] = useState<string | null>(null);
-  const [cartSummary, setCartSummary] = useState<{ totalAmount?: number; availablePaymentMethods?: string[] } | null>(null);
-  const [placingCart, setPlacingCart] = useState(false);
+
+  // Per-restaurant-batch cart state: { restaurantId -> { status, liveTotal } }
+  const [batchState, setBatchState] = useState<
+    Record<string, { status: "idle" | "staging" | "staged" | "ordering" | "ordered" | "error"; liveTotal?: number; error?: string; orderId?: string }>
+  >({});
+
+  // Instamart cart
+  const [imCartStatus, setImCartStatus] = useState<string | null>(null);
+  const [imPlacing, setImPlacing] = useState(false);
 
   useEffect(() => {
     const loaded = getPlan(params.id as string);
-    if (!loaded) {
-      router.push("/");
-      return;
-    }
+    if (!loaded) { router.push("/"); return; }
+    // Migrate old plans that don't have foodOrders
+    if (!loaded.foodOrders) loaded.foodOrders = {};
     setPlan(loaded);
     const swiggy = new URLSearchParams(window.location.search).get("swiggy");
     if (swiggy) setAuthStatus(swiggy);
@@ -50,30 +65,80 @@ export default function CheckoutPage() {
     });
   }, [cookItems, plan]);
 
-  useEffect(() => {
-    let cancelled = false;
+  const restaurantGroups = useMemo(
+    () => (plan ? groupByRestaurant(plan.foodOrders ?? {}) : {}),
+    [plan]
+  );
 
-    async function loadCart() {
-      try {
-        const response = await fetch("/api/swiggy/cart");
-        const data = await response.json();
-        if (!cancelled && response.ok) {
-          const totalAmount = data?.data?.cart?.totalAmount ?? data?.data?.cart?.bill?.totalAmount;
-          const availablePaymentMethods = data?.data?.availablePaymentMethods ?? data?.data?.cart?.availablePaymentMethods ?? [];
-          setCartSummary({ totalAmount, availablePaymentMethods });
-        }
-      } catch {
-        if (!cancelled) setCartSummary(null);
+  /** Prepare (stage) a restaurant batch into the Swiggy Food cart */
+  async function prepareCart(restaurantId: string) {
+    const items = restaurantGroups[restaurantId];
+    if (!items?.length) return;
+    const restaurantName = items[0].restaurantName;
+
+    setBatchState((prev) => ({ ...prev, [restaurantId]: { status: "staging" } }));
+    try {
+      const resp = await fetch("/api/swiggy/food-cart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          restaurantId,
+          restaurantName,
+          cartItems: items.map((fo) => ({ itemId: fo.swiggyItemId, qty: fo.qty })),
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setBatchState((prev) => ({ ...prev, [restaurantId]: { status: "error", error: data?.error?.message ?? "Cart update failed" } }));
+        return;
       }
+      const liveTotal = data?.data?.cart?.totalAmount ?? data?.data?.cart?.bill?.totalAmount;
+      setBatchState((prev) => ({ ...prev, [restaurantId]: { status: "staged", liveTotal } }));
+    } catch {
+      setBatchState((prev) => ({ ...prev, [restaurantId]: { status: "error", error: "Network error. Try again." } }));
     }
+  }
 
-    loadCart();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  /** Place the food order for a staged restaurant batch */
+  async function placeFoodOrderBatch(restaurantId: string) {
+    setBatchState((prev) => ({ ...prev, [restaurantId]: { ...prev[restaurantId], status: "ordering" } }));
+    try {
+      const resp = await fetch("/api/swiggy/food-checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paymentMethod: "Cash" }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        setBatchState((prev) => ({ ...prev, [restaurantId]: { ...prev[restaurantId], status: "error", error: data?.error?.message ?? "Order failed" } }));
+        return;
+      }
+      const orderId = data?.data?.orderId;
+      setBatchState((prev) => ({ ...prev, [restaurantId]: { ...prev[restaurantId], status: "ordered", orderId } }));
+    } catch {
+      setBatchState((prev) => ({ ...prev, [restaurantId]: { ...prev[restaurantId], status: "error", error: "Network error. Try again." } }));
+    }
+  }
 
-  function handlePlaceOrder() {
+  async function placeInstamartOrder() {
+    setImPlacing(true);
+    setImCartStatus(null);
+    try {
+      const resp = await fetch("/api/swiggy/checkout", { method: "POST" });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setImCartStatus(data?.error?.message ?? "Checkout failed");
+        return;
+      }
+      setImCartStatus(data?.message ?? "Instamart order placed successfully");
+    } catch {
+      setImCartStatus("Checkout failed");
+    } finally {
+      setImPlacing(false);
+    }
+  }
+
+  function handlePlaceOrderMock() {
     if (!plan) return;
     setOrdered(true);
     setConfetti(true);
@@ -88,26 +153,7 @@ export default function CheckoutPage() {
       setImStep(is);
       if (fs === FOOD_STEPS.length - 1 && is === IM_STEPS.length - 1) clearInterval(interval);
     }, 3000);
-
     setTimeout(() => setConfetti(false), 4000);
-  }
-
-  async function placeInstamartOrder() {
-    setPlacingCart(true);
-    setCartStatus(null);
-    try {
-      const response = await fetch("/api/swiggy/checkout", { method: "POST" });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setCartStatus(data?.error?.message ?? "Checkout failed");
-        return;
-      }
-      setCartStatus(data?.message ?? "Instamart order placed successfully");
-    } catch {
-      setCartStatus("Checkout failed");
-    } finally {
-      setPlacingCart(false);
-    }
   }
 
   if (!plan || !budget) return <div className="loadingScreen">Loading...</div>;
@@ -123,6 +169,8 @@ export default function CheckoutPage() {
   }
 
   const connectHref = `/api/auth/swiggy/start?returnTo=/plan/${plan.id}/checkout`;
+  const hasRestaurantPicks = Object.keys(restaurantGroups).length > 0;
+  const allOrdered = hasRestaurantPicks && Object.keys(restaurantGroups).every((rid) => batchState[rid]?.status === "ordered");
 
   return (
     <>
@@ -147,13 +195,7 @@ export default function CheckoutPage() {
       <main className="workspaceMain checkoutMain">
         {authStatus && (
           <div className={authStatus === "error" ? "voiceIntakeError" : "voiceIntakeHint"}>
-            <span>{authStatus === "connected" ? "Swiggy connected successfully." : `Swiggy auth status: ${authStatus}`}</span>
-          </div>
-        )}
-
-        {cartStatus && (
-          <div className={cartStatus.toLowerCase().includes("failed") || cartStatus.toLowerCase().includes("restrict") ? "voiceIntakeError" : "voiceIntakeHint"}>
-            <span>{cartStatus}</span>
+            <span>{authStatus === "connected" ? "✅ Swiggy connected successfully." : `Swiggy auth status: ${authStatus}`}</span>
           </div>
         )}
 
@@ -172,35 +214,100 @@ export default function CheckoutPage() {
         {!ordered ? (
           <div className="cartReview">
             <div className="cartColumns">
+
+              {/* ── Swiggy Food Column ── */}
               <div className="cartColumn food">
                 <div className="cartColumnHeader">
                   <h2>Swiggy Food</h2>
                   <span className="cartTag orange">Food orders</span>
                 </div>
+
                 {orderItems.length === 0 ? (
                   <p className="cartEmpty">No items to order from Swiggy.</p>
+                ) : !hasRestaurantPicks ? (
+                  <div className="voiceIntakeHint" style={{ margin: "8px 0" }}>
+                    <span>Go to <strong>Order Lane</strong> and tap <strong>Add</strong> next to a restaurant for each dish first.</span>
+                  </div>
                 ) : (
-                  <>
-                    {orderItems.map((item) => (
-                      <div className="cartItemRow" key={item.id}>
-                        <span>{item.name}</span>
-                        <span>Rs {item.swiggyEstimate}</span>
+                  Object.entries(restaurantGroups).map(([restaurantId, items]) => {
+                    const batch = batchState[restaurantId] ?? { status: "idle" };
+                    const batchTotal = items.reduce((s, fo) => s + fo.price * fo.qty, 0);
+                    const liveTotal = batch.liveTotal ?? batchTotal;
+
+                    return (
+                      <div key={restaurantId} className="restaurantBatch">
+                        <div className="restaurantBatchHeader">
+                          <strong>{items[0].restaurantName}</strong>
+                          <span className="cartTag orange">{items.length} dish{items.length > 1 ? "es" : ""}</span>
+                        </div>
+
+                        {items.map((fo) => (
+                          <div className="cartItemRow" key={fo.menuItemId}>
+                            <span>{fo.menuItemName} × {fo.qty}</span>
+                            <span>₹{fo.price * fo.qty}</span>
+                          </div>
+                        ))}
+
+                        {batch.status === "staged" || batch.status === "ordering" || batch.status === "ordered" ? (
+                          <div className="cartSubtotal">
+                            <span>Live cart total</span>
+                            <strong>₹{liveTotal.toLocaleString("en-IN")}</strong>
+                          </div>
+                        ) : (
+                          <div className="cartSubtotal">
+                            <span>Estimated total</span>
+                            <strong>₹{batchTotal.toLocaleString("en-IN")}</strong>
+                          </div>
+                        )}
+
+                        {liveTotal >= 1000 && (
+                          <p className="cartWarning">⚠️ Cart total ≥ ₹1,000 — Swiggy beta limit. Split across restaurants.</p>
+                        )}
+
+                        {batch.status === "error" && (
+                          <p className="cartWarning">{batch.error}</p>
+                        )}
+
+                        <div className="batchActions">
+                          {(batch.status === "idle" || batch.status === "error") && (
+                            <button className="smallButton" onClick={() => prepareCart(restaurantId)} disabled={liveTotal >= 1000}>
+                              Prepare cart
+                            </button>
+                          )}
+                          {batch.status === "staging" && (
+                            <button className="smallButton" disabled>
+                              <Loader size={12} className="spin" /> Staging…
+                            </button>
+                          )}
+                          {batch.status === "staged" && (
+                            <button
+                              className="primaryAction"
+                              onClick={() => placeFoodOrderBatch(restaurantId)}
+                              disabled={liveTotal >= 1000}
+                            >
+                              Place order — Cash on Delivery
+                            </button>
+                          )}
+                          {batch.status === "ordering" && (
+                            <button className="primaryAction" disabled>
+                              <Loader size={12} className="spin" /> Placing…
+                            </button>
+                          )}
+                          {batch.status === "ordered" && (
+                            <div className="voiceIntakeHint">
+                              <CheckCircle size={14} />
+                              <span>Order placed{batch.orderId ? ` · ID ${batch.orderId}` : ""}!</span>
+                            </div>
+                          )}
+                        </div>
+                        <p className="mcpNote">🔌 Real MCP: update_food_cart → get_food_cart → place_food_order</p>
                       </div>
-                    ))}
-                    <div className="cartSubtotal">
-                      <span>Subtotal</span>
-                      <strong>Rs {budget.food.toLocaleString("en-IN")}</strong>
-                    </div>
-                    <div className="cartLine"><span>Platform fee</span><strong>Rs 25</strong></div>
-                    <div className="cartLine"><span>Delivery fee</span><strong>Rs 49</strong></div>
-                    {budget.food > 1000 && (
-                      <p className="cartWarning">Orders above Rs 1,000 need to be split across restaurants (Swiggy MCP v1 constraint).</p>
-                    )}
-                    <p className="mcpNote">Real MCP: place_food_order</p>
-                  </>
+                    );
+                  })
                 )}
               </div>
 
+              {/* ── Instamart Column ── */}
               <div className="cartColumn groceries">
                 <div className="cartColumnHeader">
                   <h2>Instamart</h2>
@@ -218,33 +325,40 @@ export default function CheckoutPage() {
                     ))}
                     <div className="cartSubtotal">
                       <span>Est. grocery cost</span>
-                      <strong>Rs {budget.groceries.toLocaleString("en-IN")}</strong>
+                      <strong>₹{budget.groceries.toLocaleString("en-IN")}</strong>
                     </div>
-                    <p className="mcpNote">Real MCP: search_products + update_cart</p>
+                    {imCartStatus && (
+                      <div className={imCartStatus.toLowerCase().includes("fail") || imCartStatus.toLowerCase().includes("restrict") ? "voiceIntakeError" : "voiceIntakeHint"} style={{ marginTop: 8 }}>
+                        <span>{imCartStatus}</span>
+                      </div>
+                    )}
+                    <button className="primaryAction placeOrderBtn" onClick={placeInstamartOrder} disabled={imPlacing} style={{ marginTop: 10 }}>
+                      {imPlacing ? <><Loader size={12} className="spin" /> Placing…</> : "Place Instamart order"}
+                    </button>
+                    <p className="mcpNote">🔌 Real MCP: update_cart → checkout</p>
                   </>
                 )}
               </div>
             </div>
 
+            {/* Summary */}
             <div className="checkoutSummary">
               <h3>Summary</h3>
               <BudgetBar total={budget.total} budget={plan.profile.budget} />
               <div className="summaryRows">
-                <div><span>Swiggy Food</span><strong>Rs {budget.food.toLocaleString("en-IN")}</strong></div>
-                <div><span>Instamart Groceries</span><strong>Rs {budget.groceries.toLocaleString("en-IN")}</strong></div>
-                <div><span>Available methods</span><strong>{cartSummary?.availablePaymentMethods?.length ? cartSummary.availablePaymentMethods.join(", ") : "Cash"}</strong></div>
-                <div className="summaryTotal"><span>Total</span><strong>Rs {budget.total.toLocaleString("en-IN")}</strong></div>
-                <div><span>Per guest</span><strong>Rs {budget.perGuest}</strong></div>
-                <div><span>Per co-host</span><strong>Rs {perHost}</strong></div>
+                <div><span>Swiggy Food</span><strong>₹{budget.food.toLocaleString("en-IN")}</strong></div>
+                <div><span>Instamart Groceries</span><strong>₹{budget.groceries.toLocaleString("en-IN")}</strong></div>
+                <div className="summaryTotal"><span>Total</span><strong>₹{budget.total.toLocaleString("en-IN")}</strong></div>
+                <div><span>Per guest</span><strong>₹{budget.perGuest}</strong></div>
+                <div><span>Per co-host</span><strong>₹{perHost}</strong></div>
               </div>
-              <button className="primaryAction placeOrderBtn" onClick={placeInstamartOrder} disabled={placingCart}>
-                {placingCart ? "Placing Instamart order..." : "Place Instamart order"}
-              </button>
-              <button className="smallButton wide" onClick={handlePlaceOrder} style={{ marginTop: 10 }}>
-                Keep mock tracker
-              </button>
+              {allOrdered && (
+                <button className="primaryAction" style={{ marginTop: 16 }} onClick={handlePlaceOrderMock}>
+                  All done — track orders →
+                </button>
+              )}
               <p className="checkoutDisclaimer">
-                This uses the authenticated Swiggy cart for checkout. Payment options come from the live MCP response.
+                Food orders use Cash on Delivery via the Swiggy MCP beta. Instamart uses the authenticated cart + checkout flow.
               </p>
             </div>
           </div>

@@ -37,6 +37,15 @@ export default function Dashboard() {
   const hour = new Date().getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
+  const [swiggyAuth, setSwiggyAuth] = useState<{ connected: boolean } | null>(null);
+
+  useEffect(() => {
+    fetch("/api/auth/swiggy/status")
+      .then((res) => res.json())
+      .then((d) => setSwiggyAuth(d))
+      .catch(() => setSwiggyAuth({ connected: false }));
+  }, []);
+
   return (
     <>
       {/* Top nav */}
@@ -45,9 +54,18 @@ export default function Dashboard() {
           <span className="topNav-logo">🍽️</span>
           <span className="topNav-wordmark">HostPilot</span>
         </div>
-        <button className="topNav-avatar" onClick={handleSetName} title="Set your name">
-          {userName[0]?.toUpperCase() ?? "?"}
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+          {swiggyAuth?.connected ? (
+            <span className="cartTag green">🟢 Swiggy Live</span>
+          ) : (
+            <a className="smallButton" href="/api/auth/swiggy/start?returnTo=/" style={{ textDecoration: "none", fontSize: "0.8rem", padding: "5px 10px" }}>
+              Connect Swiggy
+            </a>
+          )}
+          <button className="topNav-avatar" onClick={handleSetName} title="Set your name">
+            {userName[0]?.toUpperCase() ?? "?"}
+          </button>
+        </div>
       </nav>
 
       <main className="dashMain">

@@ -153,6 +153,7 @@ export function NewEventModal({ onClose }: { onClose: () => void }) {
       profile,
       menu,
       pantry: {},
+      foodOrders: {},
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
