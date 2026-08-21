@@ -46,7 +46,7 @@ export function NewEventModal({ onClose }: { onClose: () => void }) {
   const router = useRouter();
   const [step, setStep] = useState(0);
   const [name, setName] = useState("");
-  const [emoji, setEmoji] = useState("??");
+  const [emoji, setEmoji] = useState("🍽️");
   const [profile, setProfile] = useState<PartyProfile>(defaultProfile);
   const [generating, setGenerating] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
@@ -198,7 +198,7 @@ export function NewEventModal({ onClose }: { onClose: () => void }) {
               <span>Pick an emoji</span>
               <div className="emojiPicker">
                 {EVENT_EMOJIS.map((e) => (
-                  <button key={e} className={`emojiBtn ${emoji === e ? "active" : ""}`} onClick={() => setEmoji(e)}>
+                  <button key={e} className={`emojiBtn ${emoji === e ? "active" : ""}`} onClick={() => setEmoji(e)} type="button">
                     {e}
                   </button>
                 ))}
@@ -225,7 +225,7 @@ export function NewEventModal({ onClose }: { onClose: () => void }) {
             </label>
 
             <label className="field">
-              <span>Budget (?)</span>
+              <span>Budget</span>
               <input
                 type="number"
                 min={500}
@@ -267,8 +267,8 @@ export function NewEventModal({ onClose }: { onClose: () => void }) {
             <label className="field"><span>Weather on the day</span></label>
             <div className="weatherPicker">
               {(["Hot", "Rainy", "Pleasant"] as const).map((w) => (
-                <button key={w} className={`weatherBtn ${profile.weather === w ? "active" : ""}`} onClick={() => set("weather", w)}>
-                  {w === "Hot" ? "??" : w === "Rainy" ? "???" : "???"} {w}
+                <button key={w} className={`weatherBtn ${profile.weather === w ? "active" : ""}`} onClick={() => set("weather", w)} type="button">
+                  {w}
                 </button>
               ))}
             </div>
@@ -295,22 +295,22 @@ export function NewEventModal({ onClose }: { onClose: () => void }) {
 
         <div className="wizardNav">
           {step > 0 ? (
-            <button className="wizardBack" onClick={() => setStep(step - 1)}>? Back</button>
+            <button className="wizardBack" onClick={() => setStep(step - 1)} type="button">Back</button>
           ) : (
-            <button className="wizardBack" onClick={onClose}>Cancel</button>
+            <button className="wizardBack" onClick={onClose} type="button">Cancel</button>
           )}
           {step < 2 ? (
-            <button className="primaryAction wizardNext" onClick={() => setStep(step + 1)}>
-              Next ?
+            <button className="primaryAction wizardNext" onClick={() => setStep(step + 1)} type="button">
+              Next
             </button>
           ) : (
-            <button className="primaryAction wizardNext" onClick={handleGenerate} disabled={generating}>
-              {generating ? "Generating..." : "? Generate Menu"}
+            <button className="primaryAction wizardNext" onClick={handleGenerate} disabled={generating} type="button">
+              {generating ? "Generating..." : "Generate Menu"}
             </button>
           )}
         </div>
 
-        <button className="modalClose" onClick={onClose} aria-label="Close">�</button>
+        <button className="modalClose" onClick={onClose} aria-label="Close" type="button">x</button>
       </div>
     </div>
   );
